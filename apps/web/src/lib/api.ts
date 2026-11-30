@@ -37,7 +37,11 @@ import {
   type RegisterRequest,
 } from '@jobfinder/contracts';
 import { z, type ZodType } from 'zod';
-import { getActiveWorkspaceId } from '@/lib/workspace';
+import {
+  getActiveWorkspaceId,
+  reconcileActiveWorkspace,
+  setActiveWorkspaceId,
+} from '@/lib/workspace';
 
 const matchRefreshSchema = z.object({ queued: z.boolean() });
 
@@ -90,23 +94,34 @@ const post = (body?: unknown): RequestInit => ({
 });
 
 // ---------------------------------------------------------------- auth
+/** Every response that says who is signed in also settles which workspace requests may name. */
+function withWorkspaces(me: MeResponse): MeResponse {
+  reconcileActiveWorkspace(me.workspaces.map((w) => w.id));
+  return me;
+}
+
 export async function fetchMe(): Promise<MeResponse | null> {
   try {
-    return await json('/api/v1/auth/me', meResponseSchema);
+    return withWorkspaces(await json('/api/v1/auth/me', meResponseSchema));
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return null;
     throw error;
   }
 }
 
-export const login = (input: LoginRequest) =>
-  json('/api/v1/auth/login', meResponseSchema, post(input));
+export const login = async (input: LoginRequest) =>
+  withWorkspaces(await json('/api/v1/auth/login', meResponseSchema, post(input)));
 
-export const register = (input: RegisterRequest) =>
-  json('/api/v1/auth/register', meResponseSchema, post(input));
+export const register = async (input: RegisterRequest) =>
+  withWorkspaces(await json('/api/v1/auth/register', meResponseSchema, post(input)));
 
 export async function logout(): Promise<void> {
-  await request('/api/v1/auth/logout', { method: 'POST' });
+  try {
+    await request('/api/v1/auth/logout', { method: 'POST' });
+  } finally {
+    // The workspace choice belongs to this account, not to the browser.
+    setActiveWorkspaceId(null);
+  }
 }
 
 // ---------------------------------------------------------------- discovery

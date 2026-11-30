@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import type { MatchReview as ReviewRow, Company } from '@jobfinder/database';
 import type { CompanyDetail, MatchReview, ReviewListResponse } from '@jobfinder/contracts';
 import { foldText, pairKeyOf } from '@jobfinder/discovery';
+import { scopeKey } from '@jobfinder/monitoring';
 import { PrismaService } from '../prisma/prisma.service';
 import type { WorkspaceContext } from '../workspaces/workspace.types';
 import { CompaniesService } from './companies.service';
@@ -228,6 +229,34 @@ export class ReviewsService {
             where: { sourceId: jobSource.id },
             data: { companyId: survivor.id },
           });
+          // The schedule watching this source follows it. Left on the merged company it would be
+          // skipped by every monitoring tick (they only run ACTIVE companies) and, its scope key
+          // being taken, never re-created for the survivor: the source would go unmonitored.
+          await tx.monitoringSchedule.updateMany({
+            where: { jobSourceId: jobSource.id },
+            data: { companyId: survivor.id },
+          });
+        }
+      }
+
+      // --- the merged company's website schedule: it moves only when the survivor adopts that
+      //     website (below) and has no website schedule of its own; otherwise it is obsolete.
+      const adoptsWebsite = !survivor.website && !!loser.website;
+      const loserWebsiteSchedule = await tx.monitoringSchedule.findUnique({
+        where: { scopeKey: scopeKey('WEBSITE', loser.id) },
+      });
+      if (loserWebsiteSchedule) {
+        const survivorHasOne = await tx.monitoringSchedule.findUnique({
+          where: { scopeKey: scopeKey('WEBSITE', survivor.id) },
+          select: { id: true },
+        });
+        if (adoptsWebsite && !survivorHasOne) {
+          await tx.monitoringSchedule.update({
+            where: { id: loserWebsiteSchedule.id },
+            data: { companyId: survivor.id, scopeKey: scopeKey('WEBSITE', survivor.id) },
+          });
+        } else {
+          await tx.monitoringSchedule.delete({ where: { id: loserWebsiteSchedule.id } });
         }
       }
 

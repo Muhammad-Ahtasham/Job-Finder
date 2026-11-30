@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@jobfinder/database';
 import {
+  DEFAULT_CHANNEL_PREFERENCE,
   dedupeKey,
   renderNotification,
   UnconfiguredEmailChannel,
@@ -100,12 +101,24 @@ export class NotificationService {
   async dispatch(limit = 100): Promise<number> {
     let delivered = 0;
     for (const channel of this.channels.filter((c) => c.configured)) {
-      const pending = await this.prisma.notification.findMany({
-        where: { NOT: { deliveredChannels: { has: channel.id } } },
-        orderBy: { id: 'asc' },
-        take: limit,
-        include: { user: { select: { email: true } } },
-      });
+      // Only rows whose recipient wants this channel. Selecting every undelivered row and skipping
+      // the unwanted ones let those (most rows: email is off by default) fill the batch forever,
+      // so once `limit` of them existed nothing was ever delivered again.
+      const wantedIds = await this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT n.id FROM notifications n
+        LEFT JOIN notification_preferences p
+          ON p.workspace_id = n.workspace_id AND p.user_id = n.user_id AND p.type = n.type
+        WHERE NOT (${channel.id} = ANY(n.delivered_channels))
+          AND COALESCE(p.email, ${DEFAULT_CHANNEL_PREFERENCE[channel.id]}) = true
+        ORDER BY n.id
+        LIMIT ${limit}`;
+      const pending = wantedIds.length
+        ? await this.prisma.notification.findMany({
+            where: { id: { in: wantedIds.map((r) => r.id) } },
+            orderBy: { id: 'asc' },
+            include: { user: { select: { email: true } } },
+          })
+        : [];
       for (const n of pending) {
         const pref = await this.prisma.notificationPreference.findUnique({
           where: {
