@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { Reflector } from '@nestjs/core';
+import { LOG_REDACT_PATHS } from '@jobfinder/observability';
 import { LoggerModule } from 'nestjs-pino';
+import { AuditModule } from './audit/audit.module';
+import { RequestContextInterceptor } from './common/request-context';
+import { RedisThrottlerStorage } from './common/redis-throttler.storage';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthModule } from './auth/auth.module';
 import { STRICT_THROTTLE } from './auth/decorators';
@@ -13,6 +17,7 @@ import { ENV, type Env } from './config/env.token';
 import { CompaniesModule } from './companies/companies.module';
 import { DirectoryModule } from './directory/directory.module';
 import { ExportsModule } from './exports/exports.module';
+import { OpsModule } from './ops/ops.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
 import { HealthModule } from './health/health.module';
 import { IntelligenceModule } from './intelligence/intelligence.module';
@@ -20,7 +25,8 @@ import { ProjectsModule } from './projects/projects.module';
 import { QueueModule } from './queue/queue.module';
 import { RunsModule } from './runs/runs.module';
 import { PrismaModule } from './prisma/prisma.module';
-import { RedisModule } from './redis/redis.module';
+import type Redis from 'ioredis';
+import { REDIS, RedisModule } from './redis/redis.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
 
 @Module({
@@ -41,10 +47,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
             return id;
           },
           // Never log credentials or session cookies.
-          redact: {
-            paths: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]'],
-            censor: '[redacted]',
-          },
+          redact: { paths: LOG_REDACT_PATHS, censor: '[redacted]' },
           autoLogging: { ignore: (request) => (request.url ?? '').startsWith('/health/live') },
           transport:
             env.NODE_ENV === 'development'
@@ -57,10 +60,12 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     // only to handlers tagged @StrictThrottle() (login/register). In-memory storage is
     // per-process — move to Redis storage before running multiple API replicas.
     ThrottlerModule.forRootAsync({
-      inject: [ENV],
-      useFactory: (env: Env) => ({
+      inject: [ENV, REDIS],
+      useFactory: (env: Env, redis: Redis) => ({
+        // Counters shared by every API replica (falls back to per-process if Redis is down).
+        storage: new RedisThrottlerStorage(redis, env.RATE_LIMIT_NAMESPACE),
         throttlers: [
-          { name: 'global', ttl: 60_000, limit: 600 },
+          { name: 'global', ttl: 60_000, limit: env.RATE_LIMIT_PER_MINUTE },
           {
             name: 'auth',
             ttl: 60_000,
@@ -73,6 +78,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     }),
     PrismaModule,
     RedisModule,
+    AuditModule,
     QueueModule,
     AuthModule,
     WorkspacesModule,
@@ -83,6 +89,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     DirectoryModule,
     ExportsModule,
     MonitoringModule,
+    OpsModule,
     HealthModule,
   ],
   providers: [
@@ -90,6 +97,8 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: OriginGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
+    // After the guards: puts request id, address, user and workspace in scope for audit and queues.
+    { provide: APP_INTERCEPTOR, useClass: RequestContextInterceptor },
   ],
 })
 export class AppModule {}

@@ -18,6 +18,7 @@ import {
 import { ENV, type Env } from '../config/env.token';
 import { ensureJob } from '../discovery/queue-utils';
 import { PRISMA, REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { MonitoringProcessor } from './monitoring-processor';
 import { NotificationService } from './notification.service';
 
@@ -55,6 +56,7 @@ export class MonitoringQueueService implements OnApplicationBootstrap, OnApplica
         concurrency: this.env.MONITOR_CONCURRENCY,
       },
     );
+    observeWorker(this.worker, this.logger);
     this.worker.on('error', (error) => this.logger.warn(`${QUEUES.MONITORING}: ${error.message}`));
     this.worker.on('failed', (job, error) =>
       this.logger.error(`Monitoring ${job?.data?.scheduleId} failed: ${error.message}`),

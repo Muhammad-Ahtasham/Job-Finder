@@ -13,7 +13,8 @@ import {
 import { monitoringIntervals } from '@jobfinder/config';
 import { ensureCompanySchedules } from '@jobfinder/monitoring';
 import { ENV, type Env } from '../config/env.token';
-import { PRISMA } from '../infrastructure.module';
+import { PRISMA, USAGE } from '../infrastructure.module';
+import type { UsageRecorder } from '@jobfinder/observability';
 import { NotificationService } from '../monitoring/notification.service';
 import { persistCheck } from './job-persister';
 import {
@@ -62,6 +63,7 @@ export class JobDiscoveryProcessor {
     @Inject(CAREER_DISCOVERY) private readonly careers: CareerPageDiscoveryService,
     @Inject(ENV) private readonly env: Env,
     @Optional() private readonly notifications?: NotificationService,
+    @Optional() @Inject(USAGE) private readonly usage?: UsageRecorder,
     @Optional() @Inject(JOB_AI_EXTRACTOR) private readonly ai?: AiJobExtractor | null,
   ) {}
 
@@ -116,7 +118,12 @@ export class JobDiscoveryProcessor {
       const startedAt = new Date();
       let result: JobFetchResult;
       try {
+        const started = Date.now();
         result = await provider.fetchJobs(board, { signal, ai: this.ai ?? undefined });
+        void this.usage?.record(`ats.${source.providerId}`, {
+          outcome: result.outcome === 'FAILED' ? 'error' : 'ok',
+          ms: Date.now() - started,
+        });
       } catch (error) {
         // Providers report source failures as results; this is a bug or a cancellation.
         result = {

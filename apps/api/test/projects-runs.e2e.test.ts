@@ -233,7 +233,7 @@ describe('runs', () => {
     });
 
     const job = await planQueue.getJob(`plan-${response.body.id}`);
-    expect(job?.data).toEqual({ runId: response.body.id });
+    expect(job?.data).toMatchObject({ runId: response.body.id });
 
     // Editing the project afterwards does not alter the run's snapshot.
     await call(actor, 'patch', `/projects/${project.id}`).send({ city: 'Multan' });

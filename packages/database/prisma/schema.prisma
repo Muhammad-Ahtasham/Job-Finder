@@ -1358,3 +1358,38 @@ model NotificationPreference {
   @@unique([workspaceId, userId, type])
   @@map("notification_preferences")
 }
+
+// ============================================================== Phase 9: audit log
+
+enum AuditOutcome {
+  SUCCESS
+  /// Refused by authentication, authorization or rate limiting.
+  DENIED
+  FAILURE
+}
+
+/// Append-only record of security-relevant actions. Deliberately NOT linked by foreign keys: it must
+/// outlive the users, workspaces and records it describes. Never holds secrets, tokens or
+/// passwords; a failed login records only a hash prefix of the email.
+model AuditEvent {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  workspaceId String?      @map("workspace_id") @db.Uuid
+  userId      String?      @map("user_id") @db.Uuid
+  /// Dotted name: auth.login, workspace.access, export.create, ...
+  action      String
+  outcome     AuditOutcome
+  targetType  String?      @map("target_type")
+  targetId    String?      @map("target_id")
+  ip          String?
+  userAgent   String?      @map("user_agent")
+  /// The request id of the HTTP request, to join with application logs and Sentry.
+  requestId   String?      @map("request_id")
+  metadata    Json         @default("{}")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  @@index([workspaceId, id])
+  @@index([userId, id])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("audit_events")
+}

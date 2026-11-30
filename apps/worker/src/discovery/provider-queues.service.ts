@@ -15,6 +15,7 @@ import {
 } from '@jobfinder/contracts';
 import { ENV, type Env } from '../config/env.token';
 import { REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { ProviderRegistry } from './provider-registry';
 import { ensureJob } from './queue-utils';
 import { backoffDelay, PROVIDER_BACKOFF } from './retry-policy';
@@ -72,6 +73,7 @@ export class ProviderQueuesService implements OnApplicationBootstrap, OnApplicat
         },
       );
       worker.on('error', (error) => this.logger.warn(`${name}: ${error.message}`));
+      observeWorker(worker as Worker, this.logger);
       await worker.waitUntilReady();
       this.queues.set(provider.id, queue);
       this.workers.set(provider.id, worker);

@@ -98,7 +98,9 @@ describe('POST /exports', () => {
       downloadable: false,
       fileName: null,
     });
-    expect((await queue.getJob(`export-${all.body.id}`))?.data).toEqual({ exportId: all.body.id });
+    expect((await queue.getJob(`export-${all.body.id}`))?.data).toMatchObject({
+      exportId: all.body.id,
+    });
 
     const filtered = await call(a, 'post', '/exports').send({
       type: 'JOBS',

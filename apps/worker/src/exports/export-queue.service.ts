@@ -18,6 +18,7 @@ import {
 import { ENV, type Env } from '../config/env.token';
 import { ensureJob } from '../discovery/queue-utils';
 import { PRISMA, REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { ExportProcessor } from './export-processor';
 
 const RUNNING_STALE_MS = 15 * 60_000;
@@ -48,6 +49,7 @@ export class ExportQueueService implements OnApplicationBootstrap, OnApplication
         concurrency: this.env.EXPORT_CONCURRENCY,
       },
     );
+    observeWorker(this.worker, this.logger);
     this.worker.on('error', (error) => this.logger.warn(`${QUEUES.EXPORTS}: ${error.message}`));
     this.worker.on('failed', (job, error) => {
       void this.onJobFailed(

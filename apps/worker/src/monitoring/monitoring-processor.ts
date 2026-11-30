@@ -23,7 +23,8 @@ import {
 } from '@jobfinder/monitoring';
 import { ENV, type Env } from '../config/env.token';
 import { PAGE_FETCHER } from '../enrichment/enrichment.tokens';
-import { PRISMA } from '../infrastructure.module';
+import { PRISMA, USAGE } from '../infrastructure.module';
+import type { UsageRecorder } from '@jobfinder/observability';
 import { persistCheck } from '../jobs/job-persister';
 import { JOB_AI_EXTRACTOR, JOB_PROVIDER_REGISTRY } from '../jobs/jobs.tokens';
 import { NotificationService } from './notification.service';
@@ -69,6 +70,7 @@ export class MonitoringProcessor {
     @Inject(PAGE_FETCHER) private readonly fetcher: PageFetcher,
     private readonly notifications: NotificationService,
     @Optional() @Inject(JOB_AI_EXTRACTOR) private readonly ai?: AiJobExtractor | null,
+    @Optional() @Inject(USAGE) private readonly usage?: UsageRecorder,
   ) {}
 
   private get missPolicy(): MissPolicy {
@@ -145,9 +147,15 @@ export class MonitoringProcessor {
     const startedAt = new Date();
     let result: JobFetchResult;
     try {
+      const started = Date.now();
       result = await provider.fetchJobs(board, {
         signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
         ai: this.ai ?? undefined,
+      });
+      // A provider reports failures as results, not exceptions: count them from the result.
+      void this.usage?.record(`ats.${source.providerId}`, {
+        outcome: result.outcome === 'FAILED' ? 'error' : 'ok',
+        ms: Date.now() - started,
       });
     } catch (error) {
       // Providers report source failures as results; this is a bug or a cancellation. It is

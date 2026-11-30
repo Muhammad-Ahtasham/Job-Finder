@@ -18,6 +18,7 @@ import { MonitoringQueueService } from '../monitoring/monitoring-queue.service';
 import { IntelligenceService } from '../intelligence/intelligence.service';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { PRISMA, REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 
 const HOUR_MS = 3_600_000;
 
@@ -116,6 +117,7 @@ export class MaintenanceService implements OnApplicationBootstrap, OnApplication
       connection: this.redis.duplicate({ maxRetriesPerRequest: null }),
       concurrency: 1,
     });
+    observeWorker(this.worker, this.logger);
     this.worker.on('failed', (job, error) =>
       this.logger.error(`Job ${job?.name} failed: ${error.message}`),
     );
@@ -130,7 +132,7 @@ export class MaintenanceService implements OnApplicationBootstrap, OnApplication
 
   async process(job: Job): Promise<object | undefined> {
     if (job.name === MAINTENANCE_JOBS.PURGE_EXPIRED_SESSIONS) {
-      return { removed: await this.purgeExpiredSessions() };
+      return { removed: await this.purgeExpiredSessions(), auditPurged: await this.purgeAudit() };
     }
     if (job.name === MAINTENANCE_JOBS.RECONCILE_DISCOVERY) {
       return this.reconciler.reconcile();
@@ -155,6 +157,16 @@ export class MaintenanceService implements OnApplicationBootstrap, OnApplication
     }
     this.logger.warn(`Unknown maintenance job "${job.name}"`);
     return undefined;
+  }
+
+  /** The audit trail is kept AUDIT_RETENTION_DAYS (default a year), then deleted. */
+  async purgeAudit(): Promise<number> {
+    const cutoff = new Date(Date.now() - this.env.AUDIT_RETENTION_DAYS * 24 * HOUR_MS);
+    const { count } = await this.prisma.auditEvent.deleteMany({
+      where: { createdAt: { lt: cutoff } },
+    });
+    if (count > 0) this.logger.log(`Purged ${count} audit event(s) past retention`);
+    return count;
   }
 
   /** Idempotent by nature: deleting already-deleted rows is a no-op. */

@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/commo
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { EXPORT_JOBS, exportJobId, QUEUES, type GenerateExportJob } from '@jobfinder/contracts';
+import { currentRequestId } from '../common/request-context';
 import { ENV, type Env } from '../config/env.token';
 
 /**
@@ -25,7 +26,7 @@ export class ExportQueueService implements OnApplicationShutdown {
     try {
       await this.queue.add(
         EXPORT_JOBS.GENERATE,
-        { exportId },
+        { exportId, correlationId: currentRequestId() },
         {
           jobId: exportJobId(exportId),
           attempts: 3,

@@ -10,3 +10,4 @@ export * from './intelligence';
 export * from './directory';
 export * from './exports';
 export * from './monitoring';
+export * from './audit';

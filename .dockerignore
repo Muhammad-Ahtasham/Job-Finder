@@ -1,0 +1,18 @@
+# Never ship local state, secrets or build output into an image.
+.git
+.github
+.env
+.env.*
+!.env.example
+!.env.production.example
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+.data
+docs
+**/test
+**/*.md
+.claude

@@ -36,6 +36,13 @@ export const baseEnvSchema = z.object({
     .string()
     .min(1)
     .refine((v) => /^rediss?:\/\//.test(v), 'REDIS_URL must be a redis:// or rediss:// URL'),
+  /** Error reporting. Leave unset to disable Sentry entirely (nothing is sent anywhere). */
+  SENTRY_DSN: optionalString(z.url()),
+  SENTRY_ENVIRONMENT: optionalString(z.string().trim().min(1).max(50)),
+  /** 0 = errors only (default); a fraction turns on performance traces. */
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
+  /** Reported as the Sentry release and in logs, e.g. the git SHA baked into the image. */
+  SERVICE_VERSION: optionalString(z.string().trim().min(1).max(100)),
 });
 
 /** Where export files are kept: a directory (development) or an S3-compatible bucket. */
@@ -180,8 +187,33 @@ export const apiEnvSchema = baseEnvSchema
     SESSION_IDLE_TTL_HOURS: positiveInt('SESSION_IDLE_TTL_HOURS').default(24),
     SESSION_ROTATE_AFTER_MINUTES: positiveInt('SESSION_ROTATE_AFTER_MINUTES').default(60),
     AUTH_RATE_LIMIT_PER_MINUTE: positiveInt('AUTH_RATE_LIMIT_PER_MINUTE').default(10),
+    /** Requests per minute per client address, across all routes (sign-in has its own, stricter limit). */
+    RATE_LIMIT_PER_MINUTE: positiveInt('RATE_LIMIT_PER_MINUTE').max(1_000_000).default(600),
+    /** Separates rate-limit counters in Redis (e.g. two deployments sharing one Redis). */
+    RATE_LIMIT_NAMESPACE: z
+      .string()
+      .regex(/^[\w-]{0,64}$/)
+      .default('default'),
     /** Swagger UI at /docs. Defaults to on outside production. */
     SWAGGER_ENABLED: booleanFromString.optional(),
+    /**
+     * Reverse proxies between the internet and the API (0 = none). Needed so rate limits, audit
+     * logs and sessions see the CLIENT address, not the proxy's. Never set it higher than the
+     * real number of proxies: a larger value lets a client forge its address.
+     */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    /** false closes self-service sign-up (existing users can still sign in). */
+    REGISTRATION_ENABLED: booleanFromString.default(true),
+    /** Failed sign-ins for ONE account before it is temporarily refused (any IP). */
+    LOGIN_MAX_FAILURES_PER_ACCOUNT: positiveInt('LOGIN_MAX_FAILURES_PER_ACCOUNT')
+      .max(100)
+      .default(10),
+    LOGIN_LOCKOUT_MINUTES: positiveInt('LOGIN_LOCKOUT_MINUTES').max(1440).default(15),
+    /**
+     * Bearer token for the operations endpoints (queue depth, dead letters, provider usage).
+     * Unset = those endpoints do not exist (404). At least 32 characters.
+     */
+    OPS_TOKEN: optionalString(z.string().min(32, 'OPS_TOKEN must be at least 32 characters')),
 
     // ---- Exports (see docs/adr/0007-exports.md) ----
     ...exportStorageFields,
@@ -198,6 +230,18 @@ export const apiEnvSchema = baseEnvSchema
   })
   .superRefine((env, ctx) => {
     requireS3Settings(env, ctx);
+    if (env.NODE_ENV === 'production') {
+      // Production must not serve credentials or sessions over plain HTTP.
+      for (const origin of env.WEB_ORIGIN) {
+        if (!origin.startsWith('https://')) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['WEB_ORIGIN'],
+            message: `WEB_ORIGIN must be https in production (got ${origin})`,
+          });
+        }
+      }
+    }
     if (env.NODE_ENV === 'production' && !env.EXPORT_LINK_SECRET) {
       ctx.addIssue({
         code: 'custom',
@@ -279,6 +323,8 @@ export const workerEnvSchema = baseEnvSchema
     ENRICHMENT_RECONCILE_STALE_SECONDS: positiveInt('ENRICHMENT_RECONCILE_STALE_SECONDS').default(
       120,
     ),
+    /** Audit events are deleted after this many days. */
+    AUDIT_RETENTION_DAYS: positiveInt('AUDIT_RETENTION_DAYS').max(3650).default(365),
     /** Optional. Enables AI second opinions for ambiguous pages/contacts only. */
     ANTHROPIC_API_KEY: optionalString(z.string().trim().min(1)),
     ENRICHMENT_AI_MODEL: z.string().trim().min(1).default('claude-haiku-5-5'),
@@ -341,7 +387,19 @@ export const workerEnvSchema = baseEnvSchema
       'MONITOR_WEBSITE_FAILURES_BEFORE_ALERT',
     ).default(3),
   })
-  .superRefine(requireS3Settings)
+  .superRefine((env, ctx) => {
+    requireS3Settings(env, ctx);
+    // The crawler identifies itself with a way to reach its operator (robots.txt etiquette, and
+    // OSM's usage policy); an anonymous production crawler is refused.
+    if (env.NODE_ENV === 'production' && !env.DISCOVERY_CONTACT) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DISCOVERY_CONTACT'],
+        message:
+          'DISCOVERY_CONTACT (an email or URL for the crawler User-Agent) is required in production',
+      });
+    }
+  })
   .transform((env) => ({
     ...env,
     LOG_LEVEL: env.LOG_LEVEL ?? (env.NODE_ENV === 'production' ? 'info' : 'debug'),

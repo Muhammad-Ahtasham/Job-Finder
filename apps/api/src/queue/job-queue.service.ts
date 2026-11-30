@@ -7,6 +7,7 @@ import {
   QUEUES,
   type DiscoverJobsJob,
 } from '@jobfinder/contracts';
+import { currentRequestId } from '../common/request-context';
 import { ENV, type Env } from '../config/env.token';
 
 /**
@@ -30,7 +31,7 @@ export class JobQueueService implements OnApplicationShutdown {
     try {
       await this.queue.add(
         JOB_DISCOVERY_JOBS.DISCOVER_JOBS,
-        { runId },
+        { runId, correlationId: currentRequestId() },
         {
           jobId: jobRunJobId(runId),
           attempts: 3,

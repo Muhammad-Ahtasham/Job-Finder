@@ -21,6 +21,7 @@ import {
 } from '@jobfinder/contracts';
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.types';
+import { Audited } from '../audit/audit.decorator';
 import { CurrentAuth } from '../auth/decorators';
 import { openApiSchema } from '../common/openapi';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -90,6 +91,7 @@ export class EnrichmentController {
   }
 
   @Post('website-reviews/:id/approve')
+  @Audited('website.approve', 'company_review')
   @RequireRole('MEMBER')
   @HttpCode(200)
   @ApiOkResponse({ schema: openApiSchema(companyReviewSchema) })
@@ -104,6 +106,7 @@ export class EnrichmentController {
   }
 
   @Post('website-reviews/:id/reject')
+  @Audited('website.reject', 'company_review')
   @RequireRole('MEMBER')
   @HttpCode(200)
   @ApiOkResponse({ schema: openApiSchema(companyReviewSchema) })

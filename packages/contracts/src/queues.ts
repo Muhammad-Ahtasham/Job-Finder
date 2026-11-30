@@ -4,6 +4,15 @@ import { z } from 'zod';
  * Queue + Redis key names shared by the API (producer) and worker (consumer).
  * NOTE: BullMQ job ids must not contain ":" — use "-".
  */
+/**
+ * The id of the request that caused a job (see the `x-request-id` response header), carried in
+ * the job so API logs, worker logs, audit events and Sentry reports can be joined.
+ */
+export const correlationIdSchema = z
+  .string()
+  .regex(/^[\w.-]{1,64}$/)
+  .optional();
+
 export const QUEUES = {
   MAINTENANCE: 'maintenance',
   /** Plans a run into provider tasks. */
@@ -50,7 +59,10 @@ export const EXPORT_JOBS = {
   GENERATE: 'generate-export',
 } as const;
 
-export const generateExportJobSchema = z.object({ exportId: z.string().uuid() });
+export const generateExportJobSchema = z.object({
+  exportId: z.string().uuid(),
+  correlationId: correlationIdSchema,
+});
 export type GenerateExportJob = z.infer<typeof generateExportJobSchema>;
 export const exportJobId = (exportId: string) => `export-${exportId}`;
 
@@ -63,7 +75,10 @@ export const ENRICHMENT_JOBS = {
   ENRICH_COMPANY: 'enrich-company',
 } as const;
 
-export const enrichCompanyJobSchema = z.object({ runId: z.string().uuid() });
+export const enrichCompanyJobSchema = z.object({
+  runId: z.string().uuid(),
+  correlationId: correlationIdSchema,
+});
 export type EnrichCompanyJob = z.infer<typeof enrichCompanyJobSchema>;
 export const enrichJobId = (runId: string) => `enrich-${runId}`;
 
@@ -71,7 +86,10 @@ export const JOB_DISCOVERY_JOBS = {
   DISCOVER_JOBS: 'discover-jobs',
 } as const;
 
-export const discoverJobsJobSchema = z.object({ runId: z.string().uuid() });
+export const discoverJobsJobSchema = z.object({
+  runId: z.string().uuid(),
+  correlationId: correlationIdSchema,
+});
 export type DiscoverJobsJob = z.infer<typeof discoverJobsJobSchema>;
 export const jobRunJobId = (runId: string) => `jobs-${runId}`;
 
@@ -79,11 +97,17 @@ export const JOB_MATCHING_JOBS = {
   MATCH_PROJECT: 'match-project',
 } as const;
 
-export const matchProjectJobSchema = z.object({ projectId: z.string().uuid() });
+export const matchProjectJobSchema = z.object({
+  projectId: z.string().uuid(),
+  correlationId: correlationIdSchema,
+});
 export type MatchProjectJob = z.infer<typeof matchProjectJobSchema>;
 export const matchProjectJobId = (projectId: string) => `match-${projectId}`;
 
-export const planRunJobSchema = z.object({ runId: z.string().uuid() });
+export const planRunJobSchema = z.object({
+  runId: z.string().uuid(),
+  correlationId: correlationIdSchema,
+});
 export type PlanRunJob = z.infer<typeof planRunJobSchema>;
 
 export const executeTaskJobSchema = z.object({ taskId: z.string().uuid() });

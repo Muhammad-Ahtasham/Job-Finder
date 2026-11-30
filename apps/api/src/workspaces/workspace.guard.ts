@@ -9,6 +9,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { WorkspaceRole } from '@jobfinder/contracts';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MIN_ROLE } from './workspace.decorators';
 import { ROLE_RANK } from './workspace.types';
@@ -25,6 +26,7 @@ export class WorkspaceGuard implements CanActivate {
   constructor(
     private readonly prisma: PrismaService,
     private readonly reflector: Reflector,
+    private readonly audit: AuditService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -42,7 +44,20 @@ export class WorkspaceGuard implements CanActivate {
         select: { workspaceId: true, role: true },
       });
       // 403 (not 404): the caller named a workspace they do not belong to.
-      if (!membership) throw new ForbiddenException('You are not a member of this workspace');
+      if (!membership) {
+        // Someone named a workspace they do not belong to: worth a record.
+        await this.audit.recordForRequest(request, {
+          action: 'workspace.access',
+          outcome: 'DENIED',
+          userId,
+          // Filed under the workspace that was targeted, so ITS admins can see who tried.
+          workspaceId: header,
+          targetType: 'workspace',
+          targetId: header,
+          metadata: { reason: 'not a member', path: request.path.slice(0, 120) },
+        });
+        throw new ForbiddenException('You are not a member of this workspace');
+      }
     } else {
       membership = await this.prisma.client.workspaceMember.findFirst({
         where: { userId },
@@ -58,6 +73,18 @@ export class WorkspaceGuard implements CanActivate {
         context.getClass(),
       ]) ?? 'VIEWER';
     if (ROLE_RANK[membership.role] < ROLE_RANK[required]) {
+      await this.audit.recordForRequest(request, {
+        action: 'workspace.role',
+        outcome: 'DENIED',
+        userId,
+        workspaceId: membership.workspaceId,
+        metadata: {
+          required,
+          actual: membership.role,
+          method: request.method,
+          path: request.path.slice(0, 120),
+        },
+      });
       throw new ForbiddenException(`This action requires the ${required} role or higher`);
     }
 

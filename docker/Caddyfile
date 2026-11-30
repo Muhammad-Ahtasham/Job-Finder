@@ -1,0 +1,19 @@
+# TLS is automatic (Let's Encrypt) for {$DOMAIN}. Only this proxy is published; everything else is
+# on the private Docker network. The app sets its own security headers; Caddy adds none that would
+# conflict, and strips the Server header.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Exports can be large downloads; everything else is small.
+	request_body {
+		max_size 5MB
+	}
+
+	header -Server
+
+	reverse_proxy web:3000 {
+		# Caddy appends the real client address to X-Forwarded-For; the web server appends its own hop.
+		# The API trusts exactly TRUST_PROXY_HOPS (2) of them.
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

@@ -16,6 +16,7 @@ import {
 } from '@jobfinder/contracts';
 import { ENV, type Env } from '../config/env.token';
 import { REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { MatchProcessor } from './match-processor';
 
 /** Consumes `match-project` jobs (produced by the API on preference changes and by the analysis sweep). */
@@ -45,6 +46,7 @@ export class MatchQueueService implements OnApplicationBootstrap, OnApplicationS
         concurrency: this.env.INTELLIGENCE_CONCURRENCY,
       },
     );
+    observeWorker(this.worker, this.logger);
     this.worker.on('error', (error) =>
       this.logger.warn(`${QUEUES.JOB_MATCHING}: ${error.message}`),
     );

@@ -13,3 +13,4 @@ process.env.SESSION_COOKIE_SECURE = 'false';
 process.env.AUTH_RATE_LIMIT_PER_MINUTE = '1000';
 process.env.EXPORT_STORAGE_DIR = join(tmpdir(), 'jf-api-test-exports');
 process.env.EXPORT_LINK_SECRET = 'test-secret-test-secret-test-secret-0123456789';
+process.env.RATE_LIMIT_PER_MINUTE = '1000000';

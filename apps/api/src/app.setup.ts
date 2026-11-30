@@ -17,6 +17,9 @@ export function configureApp(app: INestApplication): void {
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());
   express.disable('x-powered-by');
+  // Behind N reverse proxies the client address comes from X-Forwarded-For (rate limits, audit).
+  // 0 means none: the header is ignored, so a client cannot forge its address.
+  if (env.TRUST_PROXY_HOPS > 0) express.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   app.setGlobalPrefix('api', { exclude: ['health/live', 'health/ready'] });
   app.enableVersioning({ type: VersioningType.URI });

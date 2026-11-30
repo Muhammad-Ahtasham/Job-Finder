@@ -30,6 +30,7 @@ import {
   type RunProgress,
 } from '@jobfinder/contracts';
 import type { AuthContext } from '../auth/auth.types';
+import { Audited } from '../audit/audit.decorator';
 import { CurrentAuth } from '../auth/decorators';
 import { openApiSchema } from '../common/openapi';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -45,6 +46,7 @@ export class RunsController {
   constructor(private readonly runs: RunsService) {}
 
   @Post('projects/:projectId/runs')
+  @Audited('run.start', 'search_project', 'projectId')
   @RequireRole('MEMBER')
   @HttpCode(202)
   @ApiHeader({
@@ -108,6 +110,7 @@ export class RunsController {
   }
 
   @Post('runs/:id/cancel')
+  @Audited('run.cancel', 'search_run')
   @RequireRole('MEMBER')
   @HttpCode(200)
   @ApiOkResponse({ schema: openApiSchema(runSchema) })

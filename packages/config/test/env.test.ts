@@ -9,6 +9,14 @@ import {
   workerEnvSchema,
 } from '../src';
 
+const prodApi = {
+  NODE_ENV: 'production',
+  DATABASE_URL: 'postgresql://u:p@db:5432/app',
+  REDIS_URL: 'redis://redis:6379',
+  WEB_ORIGIN: 'https://app.example.com',
+  EXPORT_LINK_SECRET: 'x'.repeat(32),
+};
+
 const valid = {
   NODE_ENV: 'development',
   DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
@@ -52,25 +60,21 @@ describe('apiEnvSchema', () => {
   });
 
   it('forbids insecure cookies in production', () => {
-    expect(() =>
-      parseEnv(apiEnvSchema, { ...valid, NODE_ENV: 'production', SESSION_COOKIE_SECURE: 'false' }),
-    ).toThrow(/SESSION_COOKIE_SECURE/);
-    const prod = parseEnv(apiEnvSchema, {
-      ...valid,
-      NODE_ENV: 'production',
-      EXPORT_LINK_SECRET: 'x'.repeat(32),
-    });
+    expect(() => parseEnv(apiEnvSchema, { ...prodApi, SESSION_COOKIE_SECURE: 'false' })).toThrow(
+      /SESSION_COOKIE_SECURE/,
+    );
+    const prod = parseEnv(apiEnvSchema, prodApi);
     expect(prod.SESSION_COOKIE_SECURE).toBe(true);
     expect(prod.LOG_LEVEL).toBe('info');
   });
 
   it('requires a real export link secret in production, with a safe default elsewhere', () => {
-    expect(() => parseEnv(apiEnvSchema, { ...valid, NODE_ENV: 'production' })).toThrow(
+    expect(() => parseEnv(apiEnvSchema, { ...prodApi, EXPORT_LINK_SECRET: undefined })).toThrow(
       /EXPORT_LINK_SECRET/,
     );
-    expect(() =>
-      parseEnv(apiEnvSchema, { ...valid, NODE_ENV: 'production', EXPORT_LINK_SECRET: 'short' }),
-    ).toThrow(/at least 32/);
+    expect(() => parseEnv(apiEnvSchema, { ...prodApi, EXPORT_LINK_SECRET: 'short' })).toThrow(
+      /at least 32/,
+    );
     const dev = parseEnv(apiEnvSchema, valid);
     expect(dev.EXPORT_LINK_SECRET.length).toBeGreaterThanOrEqual(32);
     expect(dev).toMatchObject({ EXPORT_STORAGE_DRIVER: 'fs', EXPORT_LINK_TTL_SECONDS: 60 });
@@ -103,6 +107,48 @@ describe('apiEnvSchema', () => {
     expect(parseEnv(workerEnvSchema, { ...valid, MONITOR_ENABLED: 'false' }).MONITOR_ENABLED).toBe(
       false,
     );
+  });
+
+  it('refuses an insecure or sloppy production configuration', () => {
+    expect(() =>
+      parseEnv(apiEnvSchema, { ...prodApi, WEB_ORIGIN: 'http://app.example.com' }),
+    ).toThrow(/WEB_ORIGIN must be https/);
+    expect(() =>
+      parseEnv(apiEnvSchema, {
+        ...prodApi,
+        WEB_ORIGIN: 'https://a.example.com,http://b.example.com',
+      }),
+    ).toThrow(/WEB_ORIGIN must be https/);
+    expect(() => parseEnv(apiEnvSchema, { ...prodApi, OPS_TOKEN: 'too-short' })).toThrow(
+      /OPS_TOKEN/,
+    );
+    expect(() => parseEnv(apiEnvSchema, { ...prodApi, TRUST_PROXY_HOPS: '9' })).toThrow(
+      /TRUST_PROXY_HOPS/,
+    );
+    expect(() => parseEnv(apiEnvSchema, { ...prodApi, SENTRY_DSN: 'not a url' })).toThrow(
+      /SENTRY_DSN/,
+    );
+    const env = parseEnv(apiEnvSchema, prodApi);
+    expect(env).toMatchObject({
+      TRUST_PROXY_HOPS: 0,
+      REGISTRATION_ENABLED: true,
+      LOGIN_MAX_FAILURES_PER_ACCOUNT: 10,
+      SWAGGER_ENABLED: false,
+      SENTRY_TRACES_SAMPLE_RATE: 0,
+    });
+    expect(env.OPS_TOKEN).toBeUndefined();
+    // development stays easy
+    expect(parseEnv(apiEnvSchema, valid).WEB_ORIGIN).toEqual(['http://localhost:3000']);
+  });
+
+  it('requires a crawler contact in production for the worker', () => {
+    const base = { ...prodApi, WEB_ORIGIN: undefined };
+    expect(() => parseEnv(workerEnvSchema, base)).toThrow(/DISCOVERY_CONTACT/);
+    expect(
+      parseEnv(workerEnvSchema, { ...base, DISCOVERY_CONTACT: 'ops@example.com' })
+        .AUDIT_RETENTION_DAYS,
+    ).toBe(365);
+    expect(() => parseEnv(workerEnvSchema, valid)).not.toThrow();
   });
 
   it('requires bucket settings for the s3 export storage', () => {

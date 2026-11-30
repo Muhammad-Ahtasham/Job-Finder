@@ -276,7 +276,9 @@ describe('project matches and matching preferences', () => {
       yearsExperience: 4,
       weights: { skills: 0.6 },
     });
-    expect((await queue.getJob(`match-${project.id}`))?.data).toEqual({ projectId: project.id });
+    expect((await queue.getJob(`match-${project.id}`))?.data).toMatchObject({
+      projectId: project.id,
+    });
 
     for (const bad of [
       {},
