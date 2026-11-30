@@ -18,6 +18,7 @@ import {
 import { ENV, type Env } from '../config/env.token';
 import { ensureJob } from '../discovery/queue-utils';
 import { PRISMA, REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { EnrichmentProcessor } from './enrichment-processor';
 import { RetryableEnrichmentError } from './enrichment.tokens';
 
@@ -50,6 +51,7 @@ export class EnrichmentQueueService implements OnApplicationBootstrap, OnApplica
         concurrency: this.env.ENRICHMENT_CONCURRENCY,
       },
     );
+    observeWorker(this.worker, this.logger);
     this.worker.on('error', (error) => this.logger.warn(`${QUEUES.ENRICHMENT}: ${error.message}`));
     this.worker.on('failed', (job, error) => {
       void this.onJobFailed(

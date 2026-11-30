@@ -1,0 +1,202 @@
+# Production stack. Not for development (see docker-compose.yml for that).
+#
+#   cp .env.production.example .env.production        # then fill in EVERY value
+#   docker compose -f docker-compose.prod.yml --env-file .env.production build
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+#
+# Exposure: only the reverse proxy (80/443) is published. Postgres, Redis, the API and the worker
+# live on a private network. The browser talks to ONE origin: Caddy -> web, and web proxies
+# /api/* to the API, so the session cookie is first-party and the API is never public.
+#
+# Order of events on `up`: postgres + redis healthy -> `migrate` runs and exits -> api, worker, web.
+
+name: jobfinder
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+  SERVICE_VERSION: ${SERVICE_VERSION:-unknown}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+  # Exports: files live on the shared volume (or set EXPORT_STORAGE_DRIVER=s3 and the EXPORT_S3_* values).
+  EXPORT_STORAGE_DRIVER: ${EXPORT_STORAGE_DRIVER:-fs}
+  EXPORT_STORAGE_DIR: /data/exports
+  EXPORT_S3_ENDPOINT: ${EXPORT_S3_ENDPOINT:-}
+  EXPORT_S3_REGION: ${EXPORT_S3_REGION:-us-east-1}
+  EXPORT_S3_BUCKET: ${EXPORT_S3_BUCKET:-}
+  EXPORT_S3_ACCESS_KEY_ID: ${EXPORT_S3_ACCESS_KEY_ID:-}
+  EXPORT_S3_SECRET_ACCESS_KEY: ${EXPORT_S3_SECRET_ACCESS_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published to the host. Reach it with `docker compose exec postgres psql ...`.
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # BullMQ needs noeviction; AOF so queued work survives a restart; a password because it is a
+    # shared secret store (queues, rate limits, counters).
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    networks: [internal]
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$${REDIS_PASSWORD}" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+      args: { SERVICE_VERSION: '${SERVICE_VERSION:-unknown}' }
+    image: jobfinder-migrate:${SERVICE_VERSION:-latest}
+    restart: 'no'
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [internal]
+
+  api:
+    build:
+      context: .
+      target: api
+      args: { SERVICE_VERSION: '${SERVICE_VERSION:-unknown}' }
+    image: jobfinder-api:${SERVICE_VERSION:-latest}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      <<: *app-env
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN (https://your.domain)}
+      EXPORT_LINK_SECRET: ${EXPORT_LINK_SECRET:?set EXPORT_LINK_SECRET}
+      OPS_TOKEN: ${OPS_TOKEN:-}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
+      # Caddy -> web -> api: the client address is two proxies away.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-2}
+    volumes:
+      - exports-data:/data/exports
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  worker:
+    build:
+      context: .
+      target: worker
+      args: { SERVICE_VERSION: '${SERVICE_VERSION:-unknown}' }
+    image: jobfinder-worker:${SERVICE_VERSION:-latest}
+    restart: unless-stopped
+    init: true
+    # Lets the job that is running finish (BullMQ drains) before the container is killed.
+    stop_grace_period: 60s
+    environment:
+      <<: *app-env
+      DISCOVERY_CONTACT: ${DISCOVERY_CONTACT:?set DISCOVERY_CONTACT (an email or URL for the crawler User-Agent)}
+      DISCOVERY_PROVIDERS: ${DISCOVERY_PROVIDERS:-overpass-osm}
+      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
+      BRAVE_SEARCH_STORAGE_RIGHTS: ${BRAVE_SEARCH_STORAGE_RIGHTS:-false}
+    volumes:
+      - exports-data:/data/exports
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        SERVICE_VERSION: '${SERVICE_VERSION:-unknown}'
+        API_INTERNAL_URL: http://api:4000
+    image: jobfinder-web:${SERVICE_VERSION:-latest}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      api: { condition: service_healthy }
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp, /repo/apps/web/.next/cache]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web: { condition: service_healthy }
+    networks: [internal, public]
+
+  # Optional S3-compatible object storage for exports: add `--profile storage` and set
+  # EXPORT_STORAGE_DRIVER=s3 with EXPORT_S3_ENDPOINT=http://minio:9000.
+  minio:
+    image: minio/minio:latest
+    profiles: ['storage']
+    restart: unless-stopped
+    command: ['server', '/data']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-jobfinder}
+      # Required when using `--profile storage` (MinIO refuses an empty or short password and will not start).
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    volumes:
+      - minio-data:/data
+    networks: [internal]
+
+networks:
+  internal:
+    internal: false # outbound access is required (crawler, providers); nothing inbound is published
+  public:
+
+volumes:
+  postgres-data:
+  redis-data:
+  exports-data:
+  caddy-data:
+  caddy-config:
+  minio-data:

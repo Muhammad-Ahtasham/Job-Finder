@@ -44,6 +44,7 @@ import {
 } from '@jobfinder/contracts';
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.types';
+import { Audited } from '../audit/audit.decorator';
 import { CurrentAuth } from '../auth/decorators';
 import { openApiSchema } from '../common/openapi';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -78,6 +79,7 @@ export class MonitoringController {
   }
 
   @Patch('monitoring/:id')
+  @Audited('monitoring.schedule.update', 'monitoring_schedule')
   @RequireRole('MEMBER')
   @ApiBody({ schema: openApiSchema(updateScheduleRequestSchema, 'input') })
   @ApiOkResponse({
@@ -120,6 +122,7 @@ export class MonitoringController {
   }
 
   @Put('companies/:id/monitoring')
+  @Audited('monitoring.company.update', 'company')
   @RequireRole('MEMBER')
   @ApiBody({ schema: openApiSchema(setCompanyMonitoringRequestSchema, 'input') })
   @ApiOkResponse({

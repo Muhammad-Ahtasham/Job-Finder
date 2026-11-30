@@ -8,6 +8,8 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { Problem } from '@jobfinder/contracts';
+import { captureError } from '@jobfinder/observability';
+import { AccountLockedException } from '../auth/login-limiter.service';
 
 /**
  * Uniform error shape. Unknown errors are logged with their stack but never leaked
@@ -37,13 +39,22 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message = payload.message ?? exception.message;
         error = payload.error ?? exception.name;
       }
-      if (statusCode >= 500) this.logger.error(exception.message, exception.stack);
+      if (statusCode >= 500) {
+        this.logger.error(exception.message, exception.stack);
+        captureError(exception, { requestId });
+      }
+      if (exception instanceof AccountLockedException) {
+        response.setHeader('Retry-After', String(exception.retryAfterSeconds));
+      }
     } else {
       this.logger.error(
         exception instanceof Error ? exception.message : 'Unknown error',
         exception instanceof Error ? exception.stack : undefined,
       );
+      captureError(exception, { requestId });
     }
+    // The id the client sees is the id in the logs, the audit trail and Sentry.
+    if (requestId) response.setHeader('x-request-id', requestId);
 
     const problem: Problem = { statusCode, error, message, requestId };
     response.status(statusCode).json(problem);

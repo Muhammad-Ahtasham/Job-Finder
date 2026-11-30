@@ -32,6 +32,7 @@ import {
 } from '@jobfinder/contracts';
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.types';
+import { Audited } from '../audit/audit.decorator';
 import { CurrentAuth } from '../auth/decorators';
 import { openApiSchema } from '../common/openapi';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -47,6 +48,7 @@ export class ExportsController {
   constructor(private readonly exports: ExportsService) {}
 
   @Post()
+  @Audited('export.create', 'export')
   @RequireRole('MEMBER')
   @HttpCode(202)
   @ApiBody({ schema: openApiSchema(createExportRequestSchema, 'input') })
@@ -87,6 +89,7 @@ export class ExportsController {
   }
 
   @Get(':id/download')
+  @Audited('export.download', 'export')
   @ApiFoundResponse({ description: 'Redirects to a short-lived link to the file' })
   @ApiOkResponse({
     schema: openApiSchema(exportDownloadLinkSchema),

@@ -15,6 +15,7 @@ import {
   type PlanRunJob,
 } from '@jobfinder/contracts';
 import { REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { ensureJob } from './queue-utils';
 import { ProviderQueuesService } from './provider-queues.service';
 import { RunPlanner } from './run-planner';
@@ -42,6 +43,7 @@ export class RunQueueService implements OnApplicationBootstrap, OnApplicationShu
       async (job) => this.planner.plan(planRunJobSchema.parse(job.data).runId),
       { connection: this.redis.duplicate({ maxRetriesPerRequest: null }), concurrency: 2 },
     );
+    observeWorker(this.worker, this.logger);
     this.worker.on('error', (error) =>
       this.logger.warn(`${QUEUES.DISCOVERY_RUNS}: ${error.message}`),
     );

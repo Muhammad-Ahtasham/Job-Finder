@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Module } from '@nestjs/common';
 import { LoggerModule } from 'nestjs-pino';
 import { loadWorkerEnv } from '@jobfinder/config';
+import { LOG_REDACT_PATHS } from '@jobfinder/observability';
 import { DiscoveryModule } from './discovery/discovery.module';
 import { EnrichmentModule } from './enrichment/enrichment.module';
 import { ExportsModule } from './exports/exports.module';
@@ -19,6 +20,8 @@ const env = loadWorkerEnv();
     LoggerModule.forRoot({
       pinoHttp: {
         level: env.LOG_LEVEL,
+        // Credentials never reach the logs.
+        redact: { paths: LOG_REDACT_PATHS, censor: '[redacted]' },
         genReqId: () => randomUUID(),
         transport:
           env.NODE_ENV === 'development'

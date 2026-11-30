@@ -82,7 +82,7 @@ describe('POST /companies/:id/enrich', () => {
 
     expect(await ctx.prisma.extractionRun.count({ where: { companyId: company.id } })).toBe(1);
     const job = await queue.getJob(`enrich-${first.body.run.id}`);
-    expect(job?.data).toEqual({ runId: first.body.run.id });
+    expect(job?.data).toMatchObject({ runId: first.body.run.id });
   });
 
   it('simultaneous requests share one run (database-enforced)', async () => {

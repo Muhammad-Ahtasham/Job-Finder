@@ -20,6 +20,7 @@ import {
 } from '@jobfinder/contracts';
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.types';
+import { Audited } from '../audit/audit.decorator';
 import { CurrentAuth } from '../auth/decorators';
 import { openApiSchema } from '../common/openapi';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -71,6 +72,7 @@ export class CompaniesController {
 
   @ApiTags('reviews')
   @Post('reviews/:id/merge')
+  @Audited('review.merge', 'match_review')
   @RequireRole('MEMBER')
   @HttpCode(200)
   @ApiOkResponse({
@@ -88,6 +90,7 @@ export class CompaniesController {
 
   @ApiTags('reviews')
   @Post('reviews/:id/dismiss')
+  @Audited('review.dismiss', 'match_review')
   @RequireRole('MEMBER')
   @HttpCode(200)
   @ApiOkResponse({ schema: openApiSchema(matchReviewSchema) })

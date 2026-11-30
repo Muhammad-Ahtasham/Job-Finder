@@ -7,6 +7,7 @@ import {
   QUEUES,
   type MatchProjectJob,
 } from '@jobfinder/contracts';
+import { currentRequestId } from '../common/request-context';
 import { ENV, type Env } from '../config/env.token';
 
 /**
@@ -30,7 +31,7 @@ export class MatchQueueService implements OnApplicationShutdown {
     try {
       await this.queue.add(
         JOB_MATCHING_JOBS.MATCH_PROJECT,
-        { projectId },
+        { projectId, correlationId: currentRequestId() },
         {
           jobId: matchProjectJobId(projectId),
           attempts: 3,

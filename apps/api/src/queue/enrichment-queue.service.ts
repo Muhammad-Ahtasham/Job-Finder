@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/commo
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { ENRICHMENT_JOBS, enrichJobId, QUEUES, type EnrichCompanyJob } from '@jobfinder/contracts';
+import { currentRequestId } from '../common/request-context';
 import { ENV, type Env } from '../config/env.token';
 
 /**
@@ -25,7 +26,7 @@ export class EnrichmentQueueService implements OnApplicationShutdown {
     try {
       await this.queue.add(
         ENRICHMENT_JOBS.ENRICH_COMPANY,
-        { runId },
+        { runId, correlationId: currentRequestId() },
         {
           jobId: enrichJobId(runId),
           attempts: 3,

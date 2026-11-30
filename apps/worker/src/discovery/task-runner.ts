@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Worker, type Job } from 'bullmq';
 import type {
   DiscoveryTask,
@@ -9,7 +9,9 @@ import type {
 } from '@jobfinder/database';
 import { executeTaskJobSchema, type ExecuteTaskJob } from '@jobfinder/contracts';
 import { ProviderError, type DiscoveryQuery } from '@jobfinder/discovery';
-import { PRISMA } from '../infrastructure.module';
+import { PRISMA, USAGE } from '../infrastructure.module';
+import { usageOutcome } from '../observability/observe-worker';
+import type { UsageRecorder } from '@jobfinder/observability';
 import { CandidatePersister, type PersistContext } from './candidate-persister';
 import { ProviderRegistry } from './provider-registry';
 import { RunFinalizer } from './run-finalizer';
@@ -58,6 +60,7 @@ export class DiscoveryTaskRunner {
     private readonly registry: ProviderRegistry,
     private readonly persister: CandidatePersister,
     private readonly finalizer: RunFinalizer,
+    @Optional() @Inject(USAGE) private readonly usage?: UsageRecorder,
   ) {}
 
   async run(job: Job<ExecuteTaskJob>, worker: Worker): Promise<string> {
@@ -138,7 +141,10 @@ export class DiscoveryTaskRunner {
           return 'cancelled';
         }
 
-        const page = await provider.search(query, cursor);
+        const search = () => provider.search(query, cursor);
+        const page = this.usage
+          ? await this.usage.track(`discovery.${provider.id}`, search, usageOutcome)
+          : await search();
         const totals = await this.persister.persistPage(context, page.candidates);
 
         // Cursor + counters advance together, after the page is durably persisted.

@@ -63,7 +63,7 @@ describe('POST /companies/:id/jobs/refresh', () => {
       reused: false,
       run: { companyId: company.id, status: 'QUEUED', jobsFound: 0 },
     });
-    expect((await queue.getJob(`jobs-${first.body.run.id}`))?.data).toEqual({
+    expect((await queue.getJob(`jobs-${first.body.run.id}`))?.data).toMatchObject({
       runId: first.body.run.id,
     });
 

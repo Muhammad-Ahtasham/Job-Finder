@@ -30,6 +30,7 @@ import {
   type UpdateProjectRequest,
 } from '@jobfinder/contracts';
 import type { AuthContext } from '../auth/auth.types';
+import { Audited } from '../audit/audit.decorator';
 import { CurrentAuth } from '../auth/decorators';
 import { openApiSchema } from '../common/openapi';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -88,6 +89,7 @@ export class ProjectsController {
   }
 
   @Delete(':id')
+  @Audited('project.delete', 'project')
   @RequireRole('ADMIN')
   @HttpCode(204)
   @ApiNoContentResponse()

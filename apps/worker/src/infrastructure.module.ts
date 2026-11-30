@@ -1,11 +1,14 @@
 import { Global, Inject, Injectable, Logger, Module, OnApplicationShutdown } from '@nestjs/common';
 import { createPrismaClient, type PrismaClient } from '@jobfinder/database';
 import { loadWorkerEnv } from '@jobfinder/config';
+import { UsageRecorder } from '@jobfinder/observability';
 import Redis from 'ioredis';
 import { ENV, type Env } from './config/env.token';
 
 export const REDIS = Symbol('WORKER_REDIS');
 export const PRISMA = Symbol('WORKER_PRISMA');
+/** Counts provider calls, failures and latency (see /api/v1/ops/usage). */
+export const USAGE = Symbol('WORKER_USAGE');
 
 @Injectable()
 class InfrastructureLifecycle implements OnApplicationShutdown {
@@ -42,8 +45,16 @@ class InfrastructureLifecycle implements OnApplicationShutdown {
       inject: [ENV],
       useFactory: (env: Env) => createPrismaClient(env.DATABASE_URL),
     },
+    {
+      provide: USAGE,
+      inject: [REDIS],
+      useFactory: (redis: Redis) =>
+        new UsageRecorder(redis as never, (error) =>
+          new Logger('Usage').warn(`Usage tracking failed: ${error.message}`),
+        ),
+    },
     InfrastructureLifecycle,
   ],
-  exports: [ENV, REDIS, PRISMA],
+  exports: [ENV, REDIS, PRISMA, USAGE],
 })
 export class InfrastructureModule {}

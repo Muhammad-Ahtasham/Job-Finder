@@ -18,6 +18,7 @@ import {
 import { ENV, type Env } from '../config/env.token';
 import { ensureJob } from '../discovery/queue-utils';
 import { PRISMA, REDIS } from '../infrastructure.module';
+import { observeWorker } from '../observability/observe-worker';
 import { JobDiscoveryProcessor } from './job-discovery-processor';
 import { RetryableJobError } from './jobs.tokens';
 
@@ -49,6 +50,7 @@ export class JobQueueService implements OnApplicationBootstrap, OnApplicationShu
         concurrency: this.env.JOBS_CONCURRENCY,
       },
     );
+    observeWorker(this.worker, this.logger);
     this.worker.on('error', (error) =>
       this.logger.warn(`${QUEUES.JOB_DISCOVERY}: ${error.message}`),
     );

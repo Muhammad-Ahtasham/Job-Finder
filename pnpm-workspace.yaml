@@ -8,3 +8,7 @@ allowBuilds:
   argon2: true
   msgpackr-extract: false
   prisma: true
+# Security: the Prisma CLI's config loader depends on `effect`; versions before 3.22.1 have a ReDoS
+# advisory (GHSA-7589-6fvf-x4pw). Stay on the 3.x line Prisma is built for, at a patched release.
+overrides:
+  'effect@<3.22.1': '3.22.5'

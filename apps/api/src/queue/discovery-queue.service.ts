@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/commo
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { DISCOVERY_JOBS, planJobId, QUEUES, type PlanRunJob } from '@jobfinder/contracts';
+import { currentRequestId } from '../common/request-context';
 import { ENV, type Env } from '../config/env.token';
 
 /**
@@ -27,7 +28,7 @@ export class DiscoveryQueueService implements OnApplicationShutdown {
     try {
       await this.runs.add(
         DISCOVERY_JOBS.PLAN_RUN,
-        { runId },
+        { runId, correlationId: currentRequestId() },
         {
           jobId: planJobId(runId),
           attempts: 5,
