@@ -5,7 +5,7 @@ import type { RoleCategory, Seniority, SkillKind, WorkplaceType } from './types'
 import { classifyRoleRules } from './rules';
 
 /** Bump when scoring logic changes: stored matches with another version are recomputed. */
-export const MATCH_ENGINE_VERSION = 'match-engine/v1';
+export const MATCH_ENGINE_VERSION = 'match-engine/v2';
 
 export interface MatchWeights {
   role: number;
@@ -321,7 +321,8 @@ export function locationFit(
     return { fit: 'MATCH', score: round(factor), detail: 'The job is remote', workplaceDetail };
   }
 
-  const places = [job.location, ...job.locations].filter((l): l is string => !!l).map(fold);
+  const rawPlaces = [job.location, ...job.locations].filter((l): l is string => !!l);
+  const places = rawPlaces.map(fold);
   if (places.length === 0) {
     // No stated place and not remote: location cannot be judged.
     return workplaceExcluded
@@ -342,7 +343,13 @@ export function locationFit(
       detail: 'The job is in a wanted location',
       workplaceDetail,
     };
-  if (preferred.length === 0 && anyPlace([country, project.country.toLowerCase()])) {
+  // A bare ISO code counts only as a whole part of the location ("Lahore, PK"): as a phrase,
+  // IN / IT / NO / AT / BE / IS ... match ordinary words ("Office in Berlin" is not in India).
+  const code = project.country.toLowerCase();
+  const codeStated = rawPlaces.some((place) =>
+    place.split(/[,;|/()]+/).some((part) => fold(part) === code),
+  );
+  if (preferred.length === 0 && (anyPlace([country]) || codeStated)) {
     return {
       fit: 'PARTIAL',
       score: round(0.6 * factor),

@@ -488,6 +488,23 @@ describe('matching', () => {
     expect(remote.locationFit).toBe('MATCH');
   });
 
+  it('reads a country code only as a whole part of the location, never inside words', () => {
+    const fit = (country: string, location: string) =>
+      computeMatch({
+        job: matchJob({ location, locations: [] }),
+        project: { ...project, country, city: 'Pune' },
+        preferences: prefs,
+        analysisConfidence: 1,
+      }).locationFit;
+    // "in", "it", "no" are words as well as ISO codes (India, Italy, Norway).
+    expect(fit('IN', 'Office in Berlin')).toBe('MISMATCH');
+    expect(fit('IT', 'Is it London?')).toBe('MISMATCH');
+    expect(fit('NO', 'London (no relocation)')).toBe('MISMATCH');
+    expect(fit('IN', 'Bengaluru, IN')).toBe('PARTIAL');
+    expect(fit('PK', 'Lahore | PK')).toBe('PARTIAL');
+    expect(fit('IN', 'Bengaluru, India')).toBe('PARTIAL');
+  });
+
   it('applies changed weights and preferences', () => {
     const skillsOnly = computeMatch({
       job: matchJob(),

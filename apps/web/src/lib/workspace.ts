@@ -16,6 +16,16 @@ export function getActiveWorkspaceId(): string | null {
   }
 }
 
+/**
+ * Forgets a stored workspace the signed-in user does not belong to (another account used this
+ * browser before, or they were removed from it). Otherwise every request would carry it and be
+ * refused with 403 while the UI shows the personal workspace.
+ */
+export function reconcileActiveWorkspace(workspaceIds: string[]): void {
+  const stored = getActiveWorkspaceId();
+  if (stored && !workspaceIds.includes(stored)) setActiveWorkspaceId(null);
+}
+
 export function setActiveWorkspaceId(id: string | null): void {
   try {
     if (id) window.localStorage.setItem(KEY, id);

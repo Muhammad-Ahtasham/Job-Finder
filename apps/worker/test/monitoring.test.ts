@@ -529,6 +529,12 @@ describe('the scheduler', () => {
       data: { nextRunAt: past, enabled: false },
     });
     provider.next = () => board([job('1')]);
+    // The test database outlives runs: due schedules left by earlier runs would fill the tick's
+    // batch (oldest first) ahead of ours. Move them out of the way; nothing else ticks here.
+    await prisma.monitoringSchedule.updateMany({
+      where: { nextRunAt: { lte: new Date() }, id: { notIn: [s.id, paused.schedule.id] } },
+      data: { nextRunAt: new Date(Date.now() + 365 * 86_400_000) },
+    });
 
     const [a, b] = await Promise.all([queue.tick(), queue.tick()]);
     expect(a.claimed + b.claimed).toBeGreaterThanOrEqual(1);
@@ -578,6 +584,45 @@ describe('notifications', () => {
       notifications.emit(tx, fx.workspaceId, [event(randomUUID(), company.id)]),
     );
     expect(await notes(fx.workspaceId)).toHaveLength(4);
+  });
+
+  it('are not blocked by older notifications nobody wants on that channel', async () => {
+    const { fx, other, company } = await setup();
+    // More in-app-only notifications (email is off by default) than one dispatch batch holds…
+    await prisma.$transaction((tx) =>
+      notifications.emit(
+        tx,
+        fx.workspaceId,
+        Array.from({ length: 6 }, (): NotificationEvent => ({
+          type: 'JOB_CLOSED',
+          jobId: randomUUID(),
+          companyId: company.id,
+          companyName: 'Acme',
+          title: 'Backend Engineer',
+          location: 'Lahore',
+          closedAt: new Date(),
+          reason: 'closed',
+        })),
+      ),
+    );
+    // (dispatch is global: deliver anything wanted that earlier runs left behind)
+    const drain = new NotificationService(prisma, [
+      { id: 'email', configured: true, deliver: async () => undefined },
+    ]);
+    while ((await drain.dispatch(500)) > 0);
+    // …then one member opts in to email for a newer event.
+    await prisma.notificationPreference.create({
+      data: { workspaceId: fx.workspaceId, userId: other, type: 'NEW_JOB', email: true },
+    });
+    await prisma.$transaction((tx) =>
+      notifications.emit(tx, fx.workspaceId, [event(randomUUID(), company.id)]),
+    );
+    const sent: string[] = [];
+    const withEmail = new NotificationService(prisma, [
+      { id: 'email', configured: true, deliver: async (n, to) => void sent.push(to.userId) },
+    ]);
+    expect(await withEmail.dispatch(5)).toBe(1);
+    expect(sent).toEqual([other]);
   });
 
   it('respect preferences, and deliver to other channels exactly once', async () => {

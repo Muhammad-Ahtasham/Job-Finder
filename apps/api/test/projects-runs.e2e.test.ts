@@ -715,6 +715,58 @@ describe('results, companies and reviews', () => {
     expect((await call(actor, 'post', `/reviews/${review.id}/dismiss`)).status).toBe(409);
   });
 
+  it('moves the merged company monitoring schedules to the survivor', async () => {
+    const actor = await newActor();
+    const { existing, candidate, review } = await seedReviewPair(actor);
+    const jobSource = await ctx.prisma.jobSource.create({
+      data: {
+        workspaceId: actor.workspaceId,
+        companyId: candidate.id,
+        providerId: 'greenhouse',
+        boardKey: 'netsol',
+        boardUrl: 'https://boards.greenhouse.io/netsol',
+      },
+    });
+    const next = new Date(Date.now() + 3_600_000);
+    const atsSchedule = await ctx.prisma.monitoringSchedule.create({
+      data: {
+        workspaceId: actor.workspaceId,
+        companyId: candidate.id,
+        jobSourceId: jobSource.id,
+        kind: 'ATS_BOARD',
+        scopeKey: `ATS_BOARD:${jobSource.id}`,
+        intervalMinutes: 360,
+        nextRunAt: next,
+      },
+    });
+    const websiteSchedule = await ctx.prisma.monitoringSchedule.create({
+      data: {
+        workspaceId: actor.workspaceId,
+        companyId: candidate.id,
+        kind: 'WEBSITE',
+        scopeKey: `WEBSITE:${candidate.id}`,
+        intervalMinutes: 1440,
+        nextRunAt: next,
+      },
+    });
+
+    expect((await call(actor, 'post', `/reviews/${review.id}/merge`)).status).toBe(200);
+
+    // The board is still watched, now on behalf of the survivor (ticks skip merged companies).
+    const ats = await ctx.prisma.monitoringSchedule.findUniqueOrThrow({
+      where: { id: atsSchedule.id },
+    });
+    expect(ats).toMatchObject({ companyId: existing.id, jobSourceId: jobSource.id });
+    // The survivor adopted the merged company's website, so it adopts that schedule too.
+    const website = await ctx.prisma.monitoringSchedule.findUniqueOrThrow({
+      where: { id: websiteSchedule.id },
+    });
+    expect(website).toMatchObject({ companyId: existing.id, scopeKey: `WEBSITE:${existing.id}` });
+    expect(await ctx.prisma.monitoringSchedule.count({ where: { companyId: candidate.id } })).toBe(
+      0,
+    );
+  });
+
   it('dismissing keeps both companies and the decision sticks', async () => {
     const actor = await newActor();
     const { existing, candidate, review } = await seedReviewPair(actor);
