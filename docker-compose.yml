@@ -54,7 +54,39 @@ services:
       timeout: 3s
       retries: 20
 
+  # Optional local OpenStreetMap (Overpass) server for discovery, Pakistan only:
+  #   docker compose --profile osm up -d overpass
+  # The first start downloads the Geofabrik extract (~160 MB) and builds the database and the
+  # area index (tens of minutes or more; follow `docker compose logs -f overpass`).
+  # Then set OVERPASS_API_URL=http://localhost:12345/api/interpreter in .env.
+  overpass:
+    image: wiktorn/overpass-api:latest
+    profiles: ['osm']
+    restart: unless-stopped
+    environment:
+      OVERPASS_MODE: init
+      OVERPASS_META: 'no'
+      OVERPASS_PLANET_URL: ${OVERPASS_EXTRACT_URL:-https://download.geofabrik.de/asia/pakistan-latest.osm.pbf}
+      OVERPASS_DIFF_URL: ${OVERPASS_EXTRACT_UPDATES_URL:-https://download.geofabrik.de/asia/pakistan/updates/}
+      # Geofabrik serves PBF; Overpass imports osm.bz2.
+      OVERPASS_PLANET_PREPROCESS: 'mv /db/planet.osm.bz2 /db/planet.osm.pbf && osmium cat -o /db/planet.osm.bz2 /db/planet.osm.pbf && rm /db/planet.osm.pbf'
+      OVERPASS_COMPRESSION: gz
+      # Flush to disk more often during the import: the default (16) was killed for lack of memory
+      # with Docker's default 4 GB; lower is slower but fits.
+      OVERPASS_FLUSH_SIZE: ${OVERPASS_FLUSH_SIZE:-1}
+      # The init script only builds the area index (needed for city/country searches) when this is "true".
+      OVERPASS_USE_AREAS: 'true'
+      OVERPASS_RULES_LOAD: 50
+      # Geofabrik publishes the extract's updates daily.
+      OVERPASS_UPDATE_SLEEP: 3600
+      OVERPASS_STOP_AFTER_INIT: 'false'
+    ports:
+      - '127.0.0.1:${OVERPASS_PORT:-12345}:80'
+    volumes:
+      - overpass-db:/db
+
 volumes:
+  overpass-db:
   postgres-data:
   redis-data:
   minio-data:
